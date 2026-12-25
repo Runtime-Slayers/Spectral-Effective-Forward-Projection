@@ -1,0 +1,22 @@
+name: Smoke Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Syntax & import check
+        run: |
+          python -m py_compile run_sefp.py run_sefp_extended.py
+          python -c "import sys; sys.path.insert(0, 'src'); import sefp_core; print('sefp_core imported OK')"
