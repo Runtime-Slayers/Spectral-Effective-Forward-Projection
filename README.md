@@ -1,4 +1,34 @@
 # Spectral-Effective Forward Projection (SE-FP)
+[![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![GitHub stars](https://img.shields.io/github/stars/Runtime-Slayers/Spectral-Effective-Forward-Projection?style=social)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/stargazers)
+[![Dataset: Mendeley](https://img.shields.io/badge/Dataset-Mendeley%20Data-00529B?logo=mendeley&logoColor=white)](https://data.mendeley.com/datasets/fb7xddyxs4/2)
+[![Method: Backprop-Free](https://img.shields.io/badge/Method-Backprop--Free-00A86B)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![Modalities: 1D & 2D](https://img.shields.io/badge/Modalities-1D%20%26%202D-6f42c1)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![Benchmarks: 12 Datasets](https://img.shields.io/badge/Benchmarks-12%20Datasets-ff69b4)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![SciPy](https://img.shields.io/badge/SciPy-SLSQP%20%2F%20MKL-8CAAE6?logo=scipy&logoColor=white)](https://scipy.org/)
+[![NumPy](https://img.shields.io/badge/NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org/)
+[![Last Commit](https://img.shields.io/github/last-commit/Runtime-Slayers/Spectral-Effective-Forward-Projection)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/commits/main)
+[![Repo Size](https://img.shields.io/github/repo-size/Runtime-Slayers/Spectral-Effective-Forward-Projection)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![Issues](https://img.shields.io/github/issues/Runtime-Slayers/Spectral-Effective-Forward-Projection)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/issues)
+[![Forks](https://img.shields.io/github/forks/Runtime-Slayers/Spectral-Effective-Forward-Projection?style=social)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/network/members)
+
+[![Contributors](https://img.shields.io/github/contributors/Runtime-Slayers/Spectral-Effective-Forward-Projection)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/graphs/contributors)
+[![Top Language](https://img.shields.io/github/languages/top/Runtime-Slayers/Spectral-Effective-Forward-Projection)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/pulls)
+[![Precision: Float32](https://img.shields.io/badge/Precision-Float32-blue)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![Evaluation: 10-Fold CV](https://img.shields.io/badge/Evaluation-10--Fold%20CV-orange)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![CUDA](https://img.shields.io/badge/CUDA-Supported-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
+
+[![Status: Official Implementation](https://img.shields.io/badge/Status-Official%20Implementation-1f6feb)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![Reproducibility: Deterministic](https://img.shields.io/badge/Reproducibility-Deterministic%20%26%20Checkpointed-2ea44f)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+[![Code: Self-Contained](https://img.shields.io/badge/Code-Self--Contained-0e8a16)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+
+[![Kaggle](https://img.shields.io/badge/Kaggle-Ready-20BEFF?logo=kaggle&logoColor=white)](https://www.kaggle.com/)
+[![OS: Linux | macOS](https://img.shields.io/badge/OS-Linux%20%7C%20macOS-lightgrey)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
+
+[![Smoke Test](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/actions/workflows/smoke-test.yml/badge.svg)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/actions)
 
 Official PyTorch implementation of **Spectral-Effective Forward Projection (SE-FP)**: a modality-agnostic, backpropagation-free learning framework combining sample-grouped cross-validation, a fixed 4th-order Sobolev–Biharmonic spectral filter, and an unsupervised ZCA-whitened patchbank inside an inner-CV simplex multiple-kernel learning (MKL) head.
 
