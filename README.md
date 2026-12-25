@@ -28,7 +28,7 @@
 [![Kaggle](https://img.shields.io/badge/Kaggle-Ready-20BEFF?logo=kaggle&logoColor=white)](https://www.kaggle.com/)
 [![OS: Linux | macOS](https://img.shields.io/badge/OS-Linux%20%7C%20macOS-lightgrey)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection)
 
-[![Smoke Test](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/actions/workflows/smoke-test.yml/badge.svg)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/actions)
+[![Smoke Test](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/actions/workflows/smoke-test.yml/badge.svg?branch=main)](https://github.com/Runtime-Slayers/Spectral-Effective-Forward-Projection/actions/workflows/smoke-test.yml)
 
 Official PyTorch implementation of **Spectral-Effective Forward Projection (SE-FP)**: a modality-agnostic, backpropagation-free learning framework combining sample-grouped cross-validation, a fixed 4th-order Sobolev–Biharmonic spectral filter, and an unsupervised ZCA-whitened patchbank inside an inner-CV simplex multiple-kernel learning (MKL) head.
 
