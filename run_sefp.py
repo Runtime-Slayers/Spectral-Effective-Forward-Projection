@@ -14,13 +14,14 @@ Three core algorithmic contributions (strictly generic 1D/2D operators; ZERO dom
        as a Bochner-valid shift-invariant spectral density with L2 contraction <= 1.
        Uses MAD-based Eshelby spectral persistence gating (per-sample noise floor
        from highest-frequency FFT subband) and closed-form train-only LOOCV scale selection.
-  3. Empirical-Bayes AFC (EB-AFC) + Unbiased 3-Branch Simplex MKL:
-       Replaces discrete argmax(AUC+Acc) holdout AFC with continuous LOOCV-MSE over
-       {raw, fs, ln} using 100% of the training fold, then fuses three complementary
-       zero-backprop kernels:
+  3. Adaptive Feature Conditioning (HO-AFC default; EB-AFC for low-shot) + Unbiased 3-Branch Simplex MKL:
+       Defaults to stratified 80/20 holdout AUC+Acc (HO-AFC) on full-scale training folds
+       (fallback to raw when N_val < 20) and retains continuous LOOCV-MSE (EB-AFC) for low-shot
+       settings (N_c <= 50) or via SEFP_AFC_MODE=ebafc, then fuses three complementary
+       zero-backprop kernels using strictly inductive train/OOF RMS logit scales (s_k^tr):
          K_hyb = w1 * K_SE-FP + w2 * K_SB + w3 * K_ZCA,   w >= 0, sum(w) = 1
-       using strictly out-of-sample inner-CV simplex stacking (eliminating finite-sample
-       optimism bias from label-coded targets tanh(Y U_l)).
+       with out-of-sample inner-CV simplex stacking (mitigating finite-sample optimism bias
+       from label-coded targets tanh(Y U_l)).
 
 Stages (every completed dataset checkpoints immediately to /kaggle/working/sefp_q1_results/):
   Stage A: Attribution & parsimony ladder (10 folds, full splits, float32)
@@ -87,6 +88,10 @@ os.makedirs(CKPT_DIR, exist_ok=True)
 N_FOLDS = int(os.environ.get("SEFP_N_FOLDS", "10"))
 FS_REPS = int(os.environ.get("SEFP_FS_REPS", "5"))
 DRY_RUN = os.environ.get("SEFP_DRY_RUN", "0") == "1"
+AFC_MODE = os.environ.get("SEFP_AFC_MODE", "holdout").strip().lower()
+if AFC_MODE not in ("holdout", "ebafc"):
+    raise ValueError(f"SEFP_AFC_MODE must be 'holdout' or 'ebafc', got {AFC_MODE!r}")
+B1_NAME = "SE-FP B1 (cGCV+HO-AFC)" if AFC_MODE == "holdout" else "SE-FP B1 (cGCV+EB-AFC)"
 DEV = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 DATA_DIR, CODE_ROOT = _discover_paths()
@@ -839,6 +844,45 @@ def eb_afc_select(ds_key, X_tr, Y_tr, use_cgcv=True, seed=42):
     return best, {"fallback": False, "scores": scores}
 
 
+def ho_afc_select(ds_key, X_tr, Y_tr, use_cgcv=True, seed=42):
+    """
+    Default full-scale AFC selector: Holdout AFC (HO-AFC).
+    Selects among {raw, fs, ln} via an internal stratified 80/20 split of X_tr
+    scored by classification AUC + Acc (falls back to 'raw' if N_val < 20).
+    """
+    if X_tr.shape[0] < 100:
+        return "raw", {"fallback": True, "scores": {}}
+    if X_tr.shape[0] > 1200:
+        rng = np.random.default_rng(seed)
+        yc_all = np.argmax(_to_np(Y_tr), axis=1)
+        idxs = []
+        for c in np.unique(yc_all):
+            ic = np.where(yc_all == c)[0]
+            take = max(2, int(round(1200 * len(ic) / len(yc_all))))
+            idxs.extend(rng.choice(ic, size=min(take, len(ic)), replace=False))
+        idx_t = torch.tensor(sorted(idxs), dtype=torch.long)
+        Xp, Yp = X_tr[idx_t], Y_tr[idx_t]
+    else:
+        Xp, Yp = X_tr, Y_tr
+    yc = np.argmax(_to_np(Yp), axis=1)
+    if np.bincount(yc).min() < 2:
+        return "raw", {"fallback": True, "scores": {}}
+    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
+    ti, vi = next(skf.split(np.zeros(len(yc)), yc))
+    ti_t, vi_t = torch.tensor(ti, dtype=torch.long), torch.tensor(vi, dtype=torch.long)
+    scores = {}
+    for cond in ("raw", "fs", "ln"):
+        ft_l, fe_l = extract_sefp_branch(ds_key, Xp[ti_t], Yp[ti_t], Xp[vi_t],
+                                         cond_mode=cond, use_cgcv=use_cgcv, E=1, seed=seed)
+        F_t, fn_c = _fit_head_cond(ft_l[0].to(DEV), cond)
+        lv, _ = fit_predict_kernel_ridge(F_t, Yp[ti_t], fn_c(fe_l[0].to(DEV)),
+                                         kernel="linear", seed=seed)
+        mv = compute_metrics(_to_np(lv), _to_np(Yp[vi_t]))
+        scores[cond] = float(mv["auc"] + mv["acc"])
+    best = max(scores, key=scores.get)
+    return best, {"fallback": False, "scores": scores}
+
+
 # ---------------------------------------------------------------------------
 # NOVEL MODULE 2: Zero-ML Sobolev-Biharmonic Spectral RKHS Kernel (K_SB)
 # Strictly modality-agnostic (1D & 2D). Bochner-valid + MAD Eshelby gating.
@@ -1472,22 +1516,28 @@ def _friedman_nemenyi(summary_df, methods, metric="auc_mean"):
 # ---------------------------------------------------------------------------
 # Full SE-FP 3-Branch Runner (single fold) — returns full ablation ladder!
 # ---------------------------------------------------------------------------
-def run_sefp_fold(ds_key, X_tr, Y_tr, X_te, Y_te, seed=42, E=3):
+def run_sefp_fold(ds_key, X_tr, Y_tr, X_te, Y_te, seed=42, E=3, afc_type=None):
     """
     Runs ALL 3 branches + ablation ladder on ONE outer fold:
-      - B1: SE-FP Core (cGCV + EB-AFC, E=3)
+      - B1: SE-FP Core (cGCV + HO-AFC default / EB-AFC low-shot, E=3)
       - B2: Zero-ML Sobolev-Biharmonic RKHS (K_SB)
       - B3: Unsupervised ZCA Patchbank (K_ZCA)
       - Pairwise: B1+B2, B1+B3, B2+B3
       - Naive 3-Branch MKL (in-sample weights — exposes optimism bias!)
-      - SE-FP Full: Unbiased Out-of-Sample Simplex MKL (K_stack=3 inner CV)
+      - SE-FP Full: Unbiased Out-of-Sample Simplex MKL (K_stack=3 inner CV, inductive s_k^tr)
     """
+    if afc_type is None:
+        afc_type = AFC_MODE
+    b1_key = "SE-FP B1 (cGCV+HO-AFC)" if afc_type == "holdout" else "SE-FP B1 (cGCV+EB-AFC)"
     _reset_vram(); _sync(); t0 = time.perf_counter()
 
-    # 1. EB-AFC (continuous exact LOOCV-MSE on training fold only)
-    afc_mode, afc_meta = eb_afc_select(ds_key, X_tr, Y_tr, use_cgcv=True, seed=seed)
+    # 1. AFC selector (train-only: HO-AFC default on full-scale, EB-AFC for low-shot)
+    if afc_type == "holdout":
+        afc_mode, afc_meta = ho_afc_select(ds_key, X_tr, Y_tr, use_cgcv=True, seed=seed)
+    else:
+        afc_mode, afc_meta = eb_afc_select(ds_key, X_tr, Y_tr, use_cgcv=True, seed=seed)
 
-    # 2. Branch 1: SE-FP Core (cGCV + EB-AFC, E seeds)
+    # 2. Branch 1: SE-FP Core (cGCV + AFC, E seeds)
     _sync(); tb1 = time.perf_counter()
     b1_tr_list, b1_te_list = extract_sefp_branch(ds_key, X_tr, Y_tr, X_te,
                                                  cond_mode=afc_mode, use_cgcv=True, E=E, seed=seed)
@@ -1546,11 +1596,13 @@ def run_sefp_fold(ds_key, X_tr, Y_tr, X_te, Y_te, seed=42, E=3):
             l3v, _ = fit_predict_kernel_ridge(zca_tr[it_t], Y_tr[it_t], zca_tr[iv_t], kernel="rbf", seed=seed + fi)
             oof3[iv_t] = l3v
         w_unbiased = fit_simplex_weights([oof1, oof2, oof3], Y_tr)
+        scales_tr = [max(float(np.std(_to_np(z))), 1e-4) for z in (oof1, oof2, oof3)]
         w_12 = fit_simplex_weights([oof1, oof2], Y_tr)
         w_13 = fit_simplex_weights([oof1, oof3], Y_tr)
         w_23 = fit_simplex_weights([oof2, oof3], Y_tr)
     else:
         w_unbiased = np.array([1.0 / 3, 1.0 / 3, 1.0 / 3])
+        scales_tr = [max(float(np.std(_to_np(z))), 1e-4) for z in (z1_tr_insample, z2_tr_in, z3_tr_in)]
         w_12 = np.array([0.5, 0.5])
         w_13 = np.array([0.5, 0.5])
         w_23 = np.array([0.5, 0.5])
@@ -1558,17 +1610,17 @@ def run_sefp_fold(ds_key, X_tr, Y_tr, X_te, Y_te, seed=42, E=3):
     dt_full = time.perf_counter() - t0
     vram_mb = _peak_vram_mb()
 
-    # Combine logits using OOF-matched scales when available
-    scales_te = [max(float(np.std(_to_np(z))), 1e-4) for z in (z1_te, z2_te, z3_te)]
-    z_naive = combine_branch_logits([z1_te, z2_te, z3_te], w_naive, scales_te)
-    z_full = combine_branch_logits([z1_te, z2_te, z3_te], w_unbiased, scales_te)
-    z_12 = combine_branch_logits([z1_te, z2_te], w_12, [scales_te[0], scales_te[1]])
-    z_13 = combine_branch_logits([z1_te, z3_te], w_13, [scales_te[0], scales_te[2]])
-    z_23 = combine_branch_logits([z2_te, z3_te], w_23, [scales_te[1], scales_te[2]])
+    # Strictly inductive train/OOF RMS logit scales (zero test-batch statistics)
+    scales_in = [max(float(np.std(_to_np(z))), 1e-4) for z in (z1_tr_insample, z2_tr_in, z3_tr_in)]
+    z_naive = combine_branch_logits([z1_te, z2_te, z3_te], w_naive, scales_in)
+    z_full = combine_branch_logits([z1_te, z2_te, z3_te], w_unbiased, scales_tr)
+    z_12 = combine_branch_logits([z1_te, z2_te], w_12, [scales_tr[0], scales_tr[1]])
+    z_13 = combine_branch_logits([z1_te, z3_te], w_13, [scales_tr[0], scales_tr[2]])
+    z_23 = combine_branch_logits([z2_te, z3_te], w_23, [scales_tr[1], scales_tr[2]])
 
     y_np = _to_np(Y_te)
     return {
-        "SE-FP B1 (cGCV+EB-AFC)": (compute_metrics(_to_np(z1_te), y_np), dt_b1, vram_mb),
+        b1_key: (compute_metrics(_to_np(z1_te), y_np), dt_b1, vram_mb),
         "SE-FP B2 (K_SB Zero-ML)": (compute_metrics(_to_np(z2_te), y_np), dt_b2, vram_mb),
         "SE-FP B3 (K_ZCA)": (compute_metrics(_to_np(z3_te), y_np), dt_b3, vram_mb),
         "SE-FP B1+B2": (compute_metrics(z_12, y_np), dt_b1 + dt_b2 + dt_oof * 0.5, vram_mb),
@@ -1577,8 +1629,10 @@ def run_sefp_fold(ds_key, X_tr, Y_tr, X_te, Y_te, seed=42, E=3):
         "SE-FP Naive MKL": (compute_metrics(z_naive, y_np), dt_b1 + dt_b2 + dt_b3, vram_mb),
         "SE-FP Full (Unbiased MKL)": (compute_metrics(z_full, y_np), dt_full, vram_mb),
         "_meta": {
+            "afc_type": afc_type,
             "afc_mode": afc_mode,
             "sb_scales": list(sb_scales),
+            "scales_tr": [round(float(x), 5) for x in scales_tr],
             "w_naive": [round(float(x), 4) for x in w_naive],
             "w_unbiased": [round(float(x), 4) for x in w_unbiased],
         },
@@ -1715,9 +1769,9 @@ def run_stages_ab():
                 if fold == 0 or fold == fold_cap - 1:
                     f0 = {r["method"]: (r["auc"], r["acc"]) for r in rows if r["fold"] == fold}
                     print(f"  [f{fold}] SE-FP={f0['SE-FP Full (Unbiased MKL)'][0]:.2f}/{f0['SE-FP Full (Unbiased MKL)'][1]:.2f} | "
-                          f"B1={f0['SE-FP B1 (cGCV+EB-AFC)'][0]:.2f}/{f0['SE-FP B1 (cGCV+EB-AFC)'][1]:.2f} | "
+                          f"B1={f0[B1_NAME][0]:.2f}/{f0[B1_NAME][1]:.2f} | "
                           f"B2={f0['SE-FP B2 (K_SB Zero-ML)'][0]:.2f} | B3={f0['SE-FP B3 (K_ZCA)'][0]:.2f} | "
-                          f"FK={f0['FP (Adaptive) (E=3)'][0]:.2f} | w={fm['w_unbiased']}", flush=True)
+                          f"FP-Ad={f0['FP (Adaptive) (E=3)'][0]:.2f} | w={fm['w_unbiased']}", flush=True)
 
             df_ds = pd.DataFrame(rows)
             df_ds.to_csv(ckpt_csv, index=False)
@@ -1743,7 +1797,7 @@ def run_stages_ab():
     _save_json(meta_log, os.path.join(OUT_DIR, "sefp_branch_weights_audit.json"))
 
     # Statistical tests vs SE-FP Full (Unbiased MKL) across all 12 datasets
-    comps = ["FP (Base, E=3)", "FP (Adaptive) (E=3)", "SE-FP B1 (cGCV+EB-AFC)", "SE-FP Naive MKL",
+    comps = ["FP (Base, E=3)", "FP (Adaptive) (E=3)", B1_NAME, "SE-FP Naive MKL",
              "K-ELM", "BLS", "edRVFL", "Scattering+Ridge", "BP (Matched)"]
     stat_rows = []
     for cmp_m in comps:
@@ -1768,7 +1822,7 @@ def run_stages_ab():
     pd.DataFrame(stat_rows).to_csv(os.path.join(OUT_DIR, "sefp_stats_holm_bh.csv"), index=False)
 
     # Friedman + Nemenyi CD omnibus ranking across ALL gradient-free methods
-    gf_methods = ["SE-FP Full (Unbiased MKL)", "SE-FP B1 (cGCV+EB-AFC)", "SE-FP B2 (K_SB Zero-ML)",
+    gf_methods = ["SE-FP Full (Unbiased MKL)", B1_NAME, "SE-FP B2 (K_SB Zero-ML)",
                   "SE-FP B3 (K_ZCA)", "FP (Adaptive) (E=3)", "FP (Base, E=3)",
                   "K-ELM", "BLS", "edRVFL", "Scattering+Ridge", "BP (Matched)"]
     fn_res = {
@@ -1814,8 +1868,8 @@ def run_stage_c_fewshot():
                 X_tr, Y_tr = X_big[torch.cat(tr_i)], Y_big[torch.cat(tr_i)]
                 X_va, Y_va = X_big[torch.cat(va_i)], Y_big[torch.cat(va_i)]
 
-                # SE-FP Full
-                se_out = run_sefp_fold(ds_key, X_tr, Y_tr, X_te, Y_te, seed=rep, E=3)
+                # SE-FP Full (uses EB-AFC in low-shot regime N_c <= 50)
+                se_out = run_sefp_fold(ds_key, X_tr, Y_tr, X_te, Y_te, seed=rep, E=3, afc_type="ebafc")
                 for mname in ("SE-FP Full (Unbiased MKL)", "SE-FP B1 (cGCV+EB-AFC)", "SE-FP B2 (K_SB Zero-ML)", "SE-FP B3 (K_ZCA)"):
                     met, dt, _ = se_out[mname]
                     rows.append({"dataset": label, "n_c": nc, "rep": rep, "method": mname,

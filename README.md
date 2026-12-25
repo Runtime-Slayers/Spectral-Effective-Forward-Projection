@@ -6,8 +6,8 @@ Official PyTorch implementation of **Spectral-Effective Forward Projection (SE-F
 
 Every 1D signal `(N, L, C_in)` or 2D image `(N, H, W, C_in)` passes through three feedback-free branches:
 
-1. **Branch 1 — SE-FP Core (`cGCV` + `EB-AFC`)**
-   Single-pass QR-orthogonalised `tanh` Forward Projection with a Gauss–Newton sample-grouped cluster-risk surrogate (`cGCV`) for patch-unfolded convolutional layers, dual LOOCV ridge when `N < m`, and leave-one-out feature-conditioning selection (`EB-AFC`).
+1. **Branch 1 — SE-FP Core (`cGCV` + `HO-AFC` / low-shot `EB-AFC`)**
+   Single-pass QR-orthogonalised `tanh` Forward Projection with a Gauss–Newton sample-grouped cluster-risk surrogate (`cGCV`) for patch-unfolded convolutional layers, dual LOOCV ridge when `N < m`, and adaptive feature-conditioning selection: defaults to stratified 80/20 holdout `AUC+Acc` (`HO-AFC`, fallback `raw` if `N_val < 20`) on full-scale folds, while retaining continuous LOOCV-MSE (`EB-AFC`) for low-shot regimes (`N_c <= 50`) where preserving 100% of samples matters.
 2. **Branch 2 — Gated Sobolev–Biharmonic Spectral Filter (`K_SB`)**
    Non-learned 4th-order spectral multiplier `G_SB(w; l1, l2) = (1 + l1^2 ||w||^2 + l2^4 ||w||^4)^(-1)` paired with per-channel MAD high-frequency soft-shrinkage (Parseval `L^2` contraction `<= 1`), train-only LOOCV lengthscale selection, and an RBF / Nyström readout.
 3. **Branch 3 — Unsupervised ZCA Patchbank (`K_ZCA`)**
@@ -89,6 +89,7 @@ SEFP_DRY_RUN=1 SEFP_DATA_DIR=/path/to/npz_archives python run_sefp.py
 | `SEFP_EXT_OUT_DIR` | `/kaggle/working/sefp_extended_results` | Output directory for `run_sefp_extended.py` |
 | `SEFP_N_FOLDS` | `10` | Number of stratified outer folds |
 | `SEFP_FS_REPS` | `5` | Number of disjoint few-shot draws per `(dataset, N_c)` |
+| `SEFP_AFC_MODE` | `holdout` | Full-scale Branch 1 AFC selector (`holdout` = `HO-AFC`, `ebafc` = `EB-AFC`) |
 | `SEFP_DRY_RUN` | `0` | Set to `1` for a 1-fold, 1-draw, 2-epoch smoke test |
 
 ## Hardware Note
